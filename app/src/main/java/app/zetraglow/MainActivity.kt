@@ -130,7 +130,26 @@ private fun ZetraGlowApp() {
         ActivityResultContracts.RequestMultiplePermissions()
     ) { result ->
         if (result.values.all { it }) {
-            beginDeviceSearch()
+            devices = emptyList()
+            connectionStatus = "Ищем BLE и Bluetooth-устройства…"
+            showDevices = true
+            scanning = true
+            try {
+                adapter?.bondedDevices?.let { paired -> devices = paired.toList() }
+                if (!receiverRegistered) {
+                    ContextCompat.registerReceiver(
+                        context, classicReceiver, IntentFilter(BluetoothDevice.ACTION_FOUND),
+                        ContextCompat.RECEIVER_EXPORTED
+                    )
+                    receiverRegistered = true
+                }
+                adapter?.startDiscovery()
+                adapter?.bluetoothLeScanner?.startScan(scanCallback)
+                    ?: run { if (devices.isEmpty()) connectionStatus = "BLE-сканер недоступен" }
+            } catch (_: SecurityException) {
+                scanning = false
+                connectionStatus = "Нет разрешения Bluetooth"
+            }
         } else connectionStatus = "Нет разрешения Bluetooth"
     }
 
