@@ -156,7 +156,7 @@ private fun ZetraGlowApp() {
             if (!receiverRegistered) {
                 ContextCompat.registerReceiver(
                     context, classicReceiver, IntentFilter(BluetoothDevice.ACTION_FOUND),
-                    ContextCompat.RECEIVER_NOT_EXPORTED
+                    ContextCompat.RECEIVER_EXPORTED
                 )
                 receiverRegistered = true
             }
