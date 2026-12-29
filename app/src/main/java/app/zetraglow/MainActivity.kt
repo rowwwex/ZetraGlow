@@ -98,8 +98,7 @@ private fun ZetraGlowApp() {
         ActivityResultContracts.RequestMultiplePermissions()
     ) { result ->
         if (result.values.all { it }) {
-            scanning = true
-            showDevices = true
+            startScan()
         } else connectionStatus = "Нет разрешения Bluetooth"
     }
 
