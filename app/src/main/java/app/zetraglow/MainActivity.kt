@@ -94,14 +94,6 @@ private fun ZetraGlowApp() {
         ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
     }
 
-    val permissionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestMultiplePermissions()
-    ) { result ->
-        if (result.values.all { it }) {
-            startScan()
-        } else connectionStatus = "Нет разрешения Bluetooth"
-    }
-
     val scanCallback = remember {
         object : android.bluetooth.le.ScanCallback() {
             override fun onScanResult(callbackType: Int, result: android.bluetooth.le.ScanResult) {
@@ -113,6 +105,24 @@ private fun ZetraGlowApp() {
                 connectionStatus = "Ошибка поиска: $errorCode"
             }
         }
+    }
+
+    val permissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { result ->
+        if (result.values.all { it }) {
+            devices = emptyList()
+            connectionStatus = "Ищем BLE-устройства…"
+            showDevices = true
+            scanning = true
+            try {
+                adapter?.bluetoothLeScanner?.startScan(scanCallback)
+                    ?: run { scanning = false; connectionStatus = "BLE-сканер недоступен" }
+            } catch (_: SecurityException) {
+                scanning = false
+                connectionStatus = "Нет разрешения Bluetooth"
+            }
+        } else connectionStatus = "Нет разрешения Bluetooth"
     }
 
     fun stopScan() {
