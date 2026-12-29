@@ -135,12 +135,12 @@ private fun ZetraGlowApp() {
             connectionStatus = "На устройстве нет Bluetooth"
             return
         }
-        if (!adapter.isEnabled) {
-            connectionStatus = "Сначала включи Bluetooth телефона"
-            return
-        }
         if (!hasBluetoothPermissions()) {
             permissionLauncher.launch(requiredPermissions())
+            return
+        }
+        if (!adapter.isEnabled) {
+            connectionStatus = "Сначала включи Bluetooth телефона"
             return
         }
         devices = emptyList()
