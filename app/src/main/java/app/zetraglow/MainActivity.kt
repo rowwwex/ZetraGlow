@@ -6,6 +6,9 @@ import android.bluetooth.BluetoothGatt
 import android.bluetooth.BluetoothGattCallback
 import android.bluetooth.BluetoothProfile
 import android.bluetooth.BluetoothManager
+import android.content.BroadcastReceiver
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
@@ -81,6 +84,7 @@ private fun ZetraGlowApp() {
     var connectionStatus by remember { mutableStateOf("Не подключено") }
     var showDevices by remember { mutableStateOf(false) }
     var gatt by remember { mutableStateOf<BluetoothGatt?>(null) }
+    var receiverRegistered by remember { mutableStateOf(false) }
     val selectedColor = remember(selectedHue, saturation, value) {
         Color(android.graphics.Color.HSVToColor(floatArrayOf(selectedHue, saturation, value)))
     }
@@ -107,27 +111,62 @@ private fun ZetraGlowApp() {
         }
     }
 
+    val classicReceiver = remember {
+        object : BroadcastReceiver() {
+            @Suppress("DEPRECATION")
+            override fun onReceive(receiverContext: Context?, intent: Intent?) {
+                if (intent?.action != BluetoothDevice.ACTION_FOUND) return
+                val device = if (Build.VERSION.SDK_INT >= 33) {
+                    intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
+                } else {
+                    intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE)
+                } ?: return
+                if (devices.none { it.address == device.address }) devices = devices + device
+            }
+        }
+    }
+
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { result ->
         if (result.values.all { it }) {
-            devices = emptyList()
-            connectionStatus = "Ищем BLE-устройства…"
-            showDevices = true
-            scanning = true
-            try {
-                adapter?.bluetoothLeScanner?.startScan(scanCallback)
-                    ?: run { scanning = false; connectionStatus = "BLE-сканер недоступен" }
-            } catch (_: SecurityException) {
-                scanning = false
-                connectionStatus = "Нет разрешения Bluetooth"
-            }
+            beginDeviceSearch()
         } else connectionStatus = "Нет разрешения Bluetooth"
     }
 
     fun stopScan() {
-        try { adapter?.bluetoothLeScanner?.stopScan(scanCallback) } catch (_: SecurityException) { }
+        try {
+            adapter?.bluetoothLeScanner?.stopScan(scanCallback)
+            adapter?.cancelDiscovery()
+        } catch (_: SecurityException) { }
+        if (receiverRegistered) {
+            try { context.unregisterReceiver(classicReceiver) } catch (_: IllegalArgumentException) { }
+            receiverRegistered = false
+        }
         scanning = false
+    }
+
+    fun beginDeviceSearch() {
+        devices = emptyList()
+        connectionStatus = "Ищем BLE и Bluetooth-устройства…"
+        showDevices = true
+        scanning = true
+        try {
+            adapter?.bondedDevices?.let { paired -> devices = paired.toList() }
+            if (!receiverRegistered) {
+                ContextCompat.registerReceiver(
+                    context, classicReceiver, IntentFilter(BluetoothDevice.ACTION_FOUND),
+                    ContextCompat.RECEIVER_NOT_EXPORTED
+                )
+                receiverRegistered = true
+            }
+            adapter?.startDiscovery()
+            adapter?.bluetoothLeScanner?.startScan(scanCallback)
+                ?: run { if (devices.isEmpty()) connectionStatus = "BLE-сканер недоступен" }
+        } catch (_: SecurityException) {
+            scanning = false
+            connectionStatus = "Нет разрешения Bluetooth"
+        }
     }
 
     fun startScan() {
@@ -143,17 +182,7 @@ private fun ZetraGlowApp() {
             connectionStatus = "Сначала включи Bluetooth телефона"
             return
         }
-        devices = emptyList()
-        connectionStatus = "Ищем BLE-устройства…"
-        showDevices = true
-        scanning = true
-        try {
-            adapter.bluetoothLeScanner?.startScan(scanCallback)
-                ?: run { scanning = false; connectionStatus = "BLE-сканер недоступен" }
-        } catch (_: SecurityException) {
-            scanning = false
-            connectionStatus = "Нет разрешения Bluetooth"
-        }
+        beginDeviceSearch()
     }
 
     val gattCallback = remember {
@@ -179,9 +208,9 @@ private fun ZetraGlowApp() {
 
     LaunchedEffect(scanning) {
         if (scanning) {
-            delay(12_000)
+            delay(20_000)
             stopScan()
-            if (devices.isEmpty()) connectionStatus = "Устройства не найдены"
+            if (devices.isEmpty()) connectionStatus = "Устройства не найдены. Проверь питание контроллера и режим сопряжения."
             else connectionStatus = "Найдено устройств: ${devices.size}"
         }
     }
@@ -236,7 +265,7 @@ private fun ZetraGlowApp() {
                         }
                     }
                 }
-                Text("Подключение BLE доступно. Совместимость и управление Camelion DSL-006 пока не подтверждены.", color = Color(0xFF718078), fontSize = 11.sp)
+                Text("Поиск поддерживает BLE и обычный Bluetooth. Протокол управления Camelion DSL-006 ещё нужно определить.", color = Color(0xFF718078), fontSize = 11.sp)
             }
         }
     }
@@ -244,12 +273,12 @@ private fun ZetraGlowApp() {
     if (showDevices) {
         AlertDialog(
             onDismissRequest = { stopScan(); showDevices = false },
-            title = { Text("BLE-устройства") },
+            title = { Text("Bluetooth-устройства") },
             text = {
                 Column {
                     Text(connectionStatus, color = Muted, fontSize = 12.sp)
                     Spacer(Modifier.height(8.dp))
-                    if (devices.isEmpty()) Text(if (scanning) "Поиск поблизости…" else "Пока ничего не найдено")
+                    if (devices.isEmpty()) Text(if (scanning) "Ищем BLE и обычные Bluetooth-устройства…" else "Пока ничего не найдено")
                     LazyColumn(Modifier.heightIn(max = 280.dp)) {
                         items(devices) { device ->
                             TextButton(onClick = {
