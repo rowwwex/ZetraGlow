@@ -50,6 +50,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.delay
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
@@ -62,6 +63,7 @@ private val HueColors = listOf(Color.Red, Color(0xFFFF8A00), Color.Yellow, Color
 
 private val LOTUS_SERVICE = UUID.fromString("0000fff0-0000-1000-8000-00805f9b34fb")
 private val LOTUS_WRITE = UUID.fromString("0000fff3-0000-1000-8000-00805f9b34fb")
+private const val KNOWN_BLEDOM_ADDRESS = "BE:67:00:70:09:E2"
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -270,22 +272,33 @@ private fun ZetraGlowApp() {
         Handler(Looper.getMainLooper()).post(action)
     }
 
+    val scanClaimed = remember { AtomicBoolean(false) }
     val scannerCallback = remember {
         object : ScanCallback() {
             override fun onScanResult(callbackType: Int, result: ScanResult) {
                 val device = result.device
-                val advertisedName = result.scanRecord?.deviceName ?: try { device.name } catch (_: SecurityException) { null }
-                val name = advertisedName?.uppercase().orEmpty()
-                val isTarget = name.startsWith("BLEDOM") || name.startsWith("ELK-") ||
-                    name.startsWith("ELK~") || name.startsWith("LED LIGHT STRIP") || name.startsWith("XSL-")
-                if (isTarget && foundDevice == null) {
-                    foundDevice = device
-                    mainThread { 
+                val advertisedName = result.scanRecord?.deviceName
+                    ?: try { device.name } catch (_: SecurityException) { null }
+                val name = advertisedName?.trim()?.uppercase().orEmpty()
+                val addressMatches = try {
+                    device.address.equals(KNOWN_BLEDOM_ADDRESS, ignoreCase = true)
+                } catch (_: SecurityException) { false }
+                val nameMatches = name == "BLEDOM02" || name.startsWith("BLEDOM") ||
+                    name.startsWith("ELK-") || name.startsWith("ELK~") ||
+                    name.startsWith("LED LIGHT STRIP") || name.startsWith("XSL-")
+                if ((addressMatches || nameMatches) && scanClaimed.compareAndSet(false, true)) {
+                    mainThread {
+                        foundDevice = device
                         try { adapter?.bluetoothLeScanner?.stopScan(this) } catch (_: SecurityException) { }
                         scanning = false
+                        connectionStatus = "Найден ${if (name.isNotBlank()) name else "BLEDOM02"} · ${device.address}"
                         controller.connect(device)
                     }
                 }
+            }
+
+            override fun onBatchScanResults(results: MutableList<ScanResult>) {
+                results.forEach { onScanResult(ScanSettings.CALLBACK_TYPE_ALL_MATCHES, it) }
             }
 
             override fun onScanFailed(errorCode: Int) {
@@ -296,6 +309,7 @@ private fun ZetraGlowApp() {
     }
     fun beginScan() {
         foundDevice = null
+        scanClaimed.set(false)
         connected = false
         scanning = true
         connectionStatus = "Ищем BLEDOM02…"
