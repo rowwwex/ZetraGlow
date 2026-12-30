@@ -266,9 +266,8 @@ private fun ZetraGlowApp() {
         ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
     }
 
-    fun stopScan() {
-        try { adapter?.bluetoothLeScanner?.stopScan(scanCallbackHolder.value) } catch (_: SecurityException) { }
-        scanning = false
+    fun mainThread(action: () -> Unit) {
+        Handler(Looper.getMainLooper()).post(action)
     }
 
     val scannerCallback = remember {
@@ -295,7 +294,12 @@ private fun ZetraGlowApp() {
             }
         }
     }
-    scanCallbackHolder.value = scannerCallback
+    val permissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { result ->
+        if (result.values.all { it }) startScan()
+        else connectionStatus = "Для поиска нужны разрешения Bluetooth"
+    }
 
     fun startScan() {
         if (adapter == null) {
@@ -324,18 +328,6 @@ private fun ZetraGlowApp() {
         }
     }
 
-    val permissionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestMultiplePermissions()
-    ) { result ->
-        if (result.values.all { it }) startScan()
-        else connectionStatus = "Для поиска нужны разрешения Bluetooth"
-    }
-
-    val scanCallbackHolder = remember { mutableStateOf<ScanCallback?>(null) }
-    fun mainThread(action: () -> Unit) {
-        Handler(Looper.getMainLooper()).post(action)
-    }
-
     LaunchedEffect(Unit) {
         if (hasPermissions()) startScan() else permissionLauncher.launch(requiredPermissions())
     }
@@ -343,7 +335,8 @@ private fun ZetraGlowApp() {
         if (scanning) {
             delay(18_000)
             if (scanning) {
-                stopScan()
+                try { adapter?.bluetoothLeScanner?.stopScan(scannerCallback) } catch (_: SecurityException) { }
+                scanning = false
                 connectionStatus = "BLEDOM02 не найден. Проверь питание ленты и отключи Lotus Lantern."
                 showManualConnect = true
             }
