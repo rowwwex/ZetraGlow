@@ -294,10 +294,25 @@ private fun ZetraGlowApp() {
             }
         }
     }
+    fun beginScan() {
+        foundDevice = null
+        connected = false
+        scanning = true
+        connectionStatus = "Ищем BLEDOM02…"
+        try {
+            val settings = ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build()
+            adapter?.bluetoothLeScanner?.startScan(null, settings, scannerCallback)
+                ?: run { scanning = false; connectionStatus = "BLE-сканер недоступен" }
+        } catch (_: SecurityException) {
+            scanning = false
+            connectionStatus = "Нет разрешения Bluetooth"
+        }
+    }
+
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { result ->
-        if (result.values.all { it }) startScan()
+        if (result.values.all { it }) beginScan()
         else connectionStatus = "Для поиска нужны разрешения Bluetooth"
     }
 
@@ -314,18 +329,7 @@ private fun ZetraGlowApp() {
             connectionStatus = "Сначала включи Bluetooth телефона"
             return
         }
-        foundDevice = null
-        connected = false
-        scanning = true
-        connectionStatus = "Ищем BLEDOM02…"
-        try {
-            val settings = ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build()
-            adapter.bluetoothLeScanner?.startScan(null, settings, scannerCallback)
-                ?: run { scanning = false; connectionStatus = "BLE-сканер недоступен" }
-        } catch (_: SecurityException) {
-            scanning = false
-            connectionStatus = "Нет разрешения Bluetooth"
-        }
+        beginScan()
     }
 
     LaunchedEffect(Unit) {
