@@ -244,6 +244,7 @@ private fun ZetraGlowApp() {
     var powered by remember { mutableStateOf(true) }
     var connectionStatus by remember { mutableStateOf("Ожидаем разрешение Bluetooth…") }
     var foundDevice by remember { mutableStateOf<BluetoothDevice?>(null) }
+    val nearbyDevices = remember { mutableStateListOf<BluetoothDevice>() }
     var showManualConnect by remember { mutableStateOf(false) }
 
     val selectedColor = remember(selectedHue, saturation, value) {
@@ -280,18 +281,21 @@ private fun ZetraGlowApp() {
                 val advertisedName = result.scanRecord?.deviceName
                     ?: try { device.name } catch (_: SecurityException) { null }
                 val name = advertisedName?.trim()?.uppercase().orEmpty()
-                val addressMatches = try {
-                    device.address.equals(KNOWN_BLEDOM_ADDRESS, ignoreCase = true)
-                } catch (_: SecurityException) { false }
+                val address = try { device.address } catch (_: SecurityException) { "unknown" }
+                val addressMatches = address.equals(KNOWN_BLEDOM_ADDRESS, ignoreCase = true)
                 val nameMatches = name == "BLEDOM02" || name.startsWith("BLEDOM") ||
                     name.startsWith("ELK-") || name.startsWith("ELK~") ||
                     name.startsWith("LED LIGHT STRIP") || name.startsWith("XSL-")
-                if ((addressMatches || nameMatches) && scanClaimed.compareAndSet(false, true)) {
-                    mainThread {
+                mainThread {
+                    if (nearbyDevices.none { it.address.equals(address, ignoreCase = true) } && nearbyDevices.size < 20) {
+                        nearbyDevices.add(device)
+                    }
+                    if ((addressMatches || nameMatches) && scanClaimed.compareAndSet(false, true)) {
                         foundDevice = device
                         try { adapter?.bluetoothLeScanner?.stopScan(this) } catch (_: SecurityException) { }
                         scanning = false
-                        connectionStatus = "Найден ${if (name.isNotBlank()) name else "BLEDOM02"} · ${device.address}"
+                        showManualConnect = false
+                        connectionStatus = "Найден ${if (name.isNotBlank()) name else "BLEDOM02"} · $address"
                         controller.connect(device)
                     }
                 }
@@ -309,6 +313,8 @@ private fun ZetraGlowApp() {
     }
     fun beginScan() {
         foundDevice = null
+        nearbyDevices.clear()
+        showManualConnect = false
         scanClaimed.set(false)
         connected = false
         scanning = true
@@ -441,8 +447,31 @@ private fun ZetraGlowApp() {
                 }
                 Text("Автопоиск поддерживает BLEDOM / ELK-BLEDOM и совместимые контроллеры Lotus Lantern. Другие протоколы пока не проверены.", color = Color(0xFF718078), fontSize = 11.sp)
                 if (showManualConnect) {
-                    Text("Контроллер не найден автоматически. Закрой Lotus Lantern полностью, оставь ленту включённой и повтори поиск.", color = Mint, fontSize = 12.sp)
-                    TextButton(onClick = { showManualConnect = false; startScan() }) { Text("Повторить поиск") }
+                    Text("BLEDOM02 не совпал автоматически. Закрой Lotus Lantern полностью и проверь список BLE-устройств ниже.", color = Mint, fontSize = 12.sp)
+                    if (nearbyDevices.isEmpty()) {
+                        Text("Телефон не передал ZetraGlow ни одного BLE-устройства. Проверь разрешение «Устройства поблизости» и включённый Bluetooth.", color = Muted, fontSize = 12.sp)
+                    } else {
+                        Text("Устройства поблизости", fontWeight = FontWeight.SemiBold)
+                        nearbyDevices.forEach { device ->
+                            val deviceName = try { device.name ?: "Без имени" } catch (_: SecurityException) { "Bluetooth-устройство" }
+                            val deviceAddress = try { device.address } catch (_: SecurityException) { "Адрес недоступен" }
+                            OutlinedButton(
+                                onClick = {
+                                    showManualConnect = false
+                                    scanning = false
+                                    try { adapter?.bluetoothLeScanner?.stopScan(scannerCallback) } catch (_: SecurityException) { }
+                                    controller.connect(device)
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(Modifier.fillMaxWidth()) {
+                                    Text(deviceName, fontWeight = FontWeight.SemiBold)
+                                    Text(deviceAddress, color = Muted, fontSize = 11.sp)
+                                }
+                            }
+                        }
+                    }
+                    TextButton(onClick = { startScan() }) { Text("Повторить поиск") }
                 }
             }
         }
