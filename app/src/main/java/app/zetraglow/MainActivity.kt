@@ -274,14 +274,16 @@ private fun ZetraGlowApp() {
         object : ScanCallback() {
             override fun onScanResult(callbackType: Int, result: ScanResult) {
                 val device = result.device
-                val advertisedName = result.scanRecord?.deviceName
-                    ?: try { device.name } catch (_: SecurityException) { null }
+                val advertisedName = result.scanRecord?.deviceName?.takeIf { it.isNotBlank() }
+                    ?: try { device.name?.takeIf { it.isNotBlank() } } catch (_: SecurityException) { null }
                 val name = advertisedName?.trim()?.uppercase().orEmpty()
                 val address = try { device.address } catch (_: SecurityException) { "unknown" }
                 val addressMatches = address.equals(KNOWN_BLEDOM_ADDRESS, ignoreCase = true)
-                val nameMatches = name == "BLEDOM02" || name.startsWith("BLEDOM") ||
-                    name.startsWith("ELK-") || name.startsWith("ELK~") ||
-                    name.startsWith("LED LIGHT STRIP") || name.startsWith("XSL-")
+                // Some Lotus Lantern controllers advertise a suffix or a variant name.
+                // Match the BLEDOM family broadly; the actual address/name is shown in diagnostics.
+                val nameMatches = name.contains("BLEDOM") || name.startsWith("ELK-") ||
+                    name.startsWith("ELK~") || name.startsWith("LED LIGHT STRIP") ||
+                    name.startsWith("XSL-")
                 mainThread {
                     if (nearbyDevices.none { it.address.equals(address, ignoreCase = true) } && nearbyDevices.size < 20) {
                         nearbyDevices.add(device)
@@ -469,7 +471,7 @@ private fun ZetraGlowApp() {
                         }
                     }
                 }
-                Text("Автопоиск поддерживает BLEDOM / ELK-BLEDOM и совместимые контроллеры Lotus Lantern. Другие протоколы пока не проверены.", color = Color(0xFF718078), fontSize = 11.sp)
+                Text("Поиск показывает все найденные BLE-устройства. Если имя BLEDOM не передаётся, можно выбрать контроллер вручную по адресу.", color = Color(0xFF718078), fontSize = 11.sp)
                 if (showManualConnect) {
                     Text("BLEDOM02 не совпал автоматически. Закрой Lotus Lantern полностью и проверь список BLE-устройств ниже.", color = Mint, fontSize = 12.sp)
                     if (nearbyDevices.isEmpty()) {
