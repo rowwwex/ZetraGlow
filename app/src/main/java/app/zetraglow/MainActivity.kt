@@ -113,16 +113,11 @@ private class BledomController(
         override fun onConnectionStateChange(g: BluetoothGatt, statusCode: Int, newState: Int) {
             if (newState == BluetoothProfile.STATE_CONNECTED && statusCode == BluetoothGatt.GATT_SUCCESS) {
                 status("BLEDOM найден · проверяем протокол…")
-                main.postDelayed({
-                    if (gatt === g) {
-                        try {
-                            g.requestMtu(63)
-                            g.discoverServices()
-                        } catch (_: SecurityException) {
-                            status("Нет разрешения на чтение BLE-служб")
-                        }
-                    }
-                }, 1000)
+                try {
+                    if (!g.discoverServices()) status("Не удалось запустить поиск BLE-служб")
+                } catch (_: SecurityException) {
+                    status("Нет разрешения на чтение BLE-служб")
+                }
             } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
                 if (gatt === g) {
                     writeCharacteristic = null
@@ -274,6 +269,7 @@ private fun ZetraGlowApp() {
     }
 
     val scanClaimed = remember { AtomicBoolean(false) }
+    val scanRunning = remember { AtomicBoolean(false) }
     val scannerCallback = remember {
         object : ScanCallback() {
             override fun onScanResult(callbackType: Int, result: ScanResult) {
@@ -291,12 +287,13 @@ private fun ZetraGlowApp() {
                         nearbyDevices.add(device)
                     }
                     if ((addressMatches || nameMatches) && scanClaimed.compareAndSet(false, true)) {
-                        foundDevice = device
-                        try { adapter?.bluetoothLeScanner?.stopScan(this) } catch (_: SecurityException) { }
-                        scanning = false
-                        showManualConnect = false
-                        connectionStatus = "Найден ${if (name.isNotBlank()) name else "BLEDOM02"} · $address"
-                        controller.connect(device)
+                        if (scanRunning.compareAndSet(true, false)) {
+                            try { adapter?.bluetoothLeScanner?.stopScan(this) } catch (_: SecurityException) { }
+                            scanning = false
+                            showManualConnect = false
+                            connectionStatus = "Найден ${if (name.isNotBlank()) name else "BLEDOM02"} · $address"
+                            controller.connect(device)
+                        }
                     }
                 }
             }
@@ -306,12 +303,28 @@ private fun ZetraGlowApp() {
             }
 
             override fun onScanFailed(errorCode: Int) {
-                scanning = false
-                connectionStatus = "Ошибка BLE-поиска: $errorCode"
+                mainThread {
+                    if (scanRunning.compareAndSet(true, false)) {
+                        scanning = false
+                        connectionStatus = "Ошибка BLE-поиска: $errorCode"
+                    }
+                }
             }
         }
     }
+    fun stopCurrentScan() {
+        val scanner = adapter?.bluetoothLeScanner
+        if (scanRunning.getAndSet(false)) {
+            try { scanner?.stopScan(scannerCallback) } catch (_: SecurityException) { }
+        }
+        scanning = false
+    }
+
     fun beginScan() {
+        // Defensive stop: Android returns SCAN_FAILED_ALREADY_STARTED (1) if the
+        // same callback is registered twice. Always clear the previous session first.
+        try { adapter?.bluetoothLeScanner?.stopScan(scannerCallback) } catch (_: SecurityException) { }
+        scanRunning.set(false)
         foundDevice = null
         nearbyDevices.clear()
         showManualConnect = false
@@ -320,12 +333,23 @@ private fun ZetraGlowApp() {
         scanning = true
         connectionStatus = "Ищем BLEDOM02…"
         try {
+            val scanner = adapter?.bluetoothLeScanner
+            if (scanner == null) {
+                scanning = false
+                connectionStatus = "BLE-сканер недоступен"
+                return
+            }
             val settings = ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build()
-            adapter?.bluetoothLeScanner?.startScan(null, settings, scannerCallback)
-                ?: run { scanning = false; connectionStatus = "BLE-сканер недоступен" }
+            scanRunning.set(true)
+            scanner.startScan(null, settings, scannerCallback)
         } catch (_: SecurityException) {
+            scanRunning.set(false)
             scanning = false
             connectionStatus = "Нет разрешения Bluetooth"
+        } catch (_: IllegalStateException) {
+            scanRunning.set(false)
+            scanning = false
+            connectionStatus = "Не удалось запустить BLE-поиск. Нажми «Найти» ещё раз."
         }
     }
 
@@ -358,7 +382,7 @@ private fun ZetraGlowApp() {
     LaunchedEffect(scanning) {
         if (scanning) {
             delay(18_000)
-            if (scanning) {
+            if (scanning && scanRunning.compareAndSet(true, false)) {
                 try { adapter?.bluetoothLeScanner?.stopScan(scannerCallback) } catch (_: SecurityException) { }
                 scanning = false
                 connectionStatus = "BLEDOM02 не найден. Проверь питание ленты и отключи Lotus Lantern."
@@ -379,7 +403,7 @@ private fun ZetraGlowApp() {
     }
     DisposableEffect(controller) {
         onDispose {
-            try { adapter?.bluetoothLeScanner?.stopScan(scannerCallback) } catch (_: SecurityException) { }
+            stopCurrentScan()
             controller.close()
         }
     }
@@ -408,7 +432,7 @@ private fun ZetraGlowApp() {
                                 Text(if (connected) "BLEDOM02" else "Моя лента", fontWeight = FontWeight.Bold, fontSize = 19.sp)
                                 Text(connectionStatus, color = Muted, fontSize = 12.sp)
                             }
-                            Button(onClick = { startScan() }, contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)) {
+                            Button(onClick = { startScan() }, enabled = !scanning, contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)) {
                                 Text(if (scanning) "Поиск…" else if (connected) "Переподключить" else "Найти")
                             }
                         }
@@ -458,8 +482,7 @@ private fun ZetraGlowApp() {
                             OutlinedButton(
                                 onClick = {
                                     showManualConnect = false
-                                    scanning = false
-                                    try { adapter?.bluetoothLeScanner?.stopScan(scannerCallback) } catch (_: SecurityException) { }
+                                    stopCurrentScan()
                                     controller.connect(device)
                                 },
                                 modifier = Modifier.fillMaxWidth()
