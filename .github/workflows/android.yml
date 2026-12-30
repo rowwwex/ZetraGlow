@@ -9,6 +9,7 @@ on:
 permissions:
   contents: write
 
+# Keep one active build so every update uses the same cached debug certificate.
 concurrency:
   group: zetraglow-android-build
   cancel-in-progress: true
