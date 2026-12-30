@@ -198,11 +198,11 @@ private class BledomController(
                 g.writeCharacteristic(characteristic, frame, writeType) == BluetoothStatusCodes.SUCCESS
             } else {
                 @Suppress("DEPRECATION")
-                characteristic.value = frame
-                @Suppress("DEPRECATION")
-                characteristic.writeType = writeType
-                @Suppress("DEPRECATION")
-                g.writeCharacteristic(characteristic)
+                run {
+                    characteristic.value = frame
+                    characteristic.writeType = writeType
+                    g.writeCharacteristic(characteristic)
+                }
             }
             if (!accepted) {
                 status("Контроллер занят · команда не отправлена", true)
