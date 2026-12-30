@@ -30,7 +30,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bluetooth
-import androidx.compose.material.icons.rounded.Lightbulb
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -241,6 +240,8 @@ private fun ZetraGlowApp() {
     var foundDevice by remember { mutableStateOf<BluetoothDevice?>(null) }
     val nearbyDevices = remember { mutableStateListOf<BluetoothDevice>() }
     var showManualConnect by remember { mutableStateOf(false) }
+    var scanResultsCount by remember { mutableIntStateOf(0) }
+    var scanDiagnostic by remember { mutableStateOf("Сканирование ещё не запускалось") }
 
     val selectedColor = remember(selectedHue, saturation, value) {
         Color(android.graphics.Color.HSVToColor(floatArrayOf(selectedHue, saturation, value)))
@@ -285,6 +286,8 @@ private fun ZetraGlowApp() {
                     name.startsWith("ELK~") || name.startsWith("LED LIGHT STRIP") ||
                     name.startsWith("XSL-")
                 mainThread {
+                    scanResultsCount += 1
+                    scanDiagnostic = "Получен BLE-ответ: $scanResultsCount"
                     if (nearbyDevices.none { it.address.equals(address, ignoreCase = true) } && nearbyDevices.size < 20) {
                         nearbyDevices.add(device)
                     }
@@ -308,7 +311,16 @@ private fun ZetraGlowApp() {
                 mainThread {
                     if (scanRunning.compareAndSet(true, false)) {
                         scanning = false
-                        connectionStatus = "Ошибка BLE-поиска: $errorCode"
+                        connectionStatus = when (errorCode) {
+                            ScanCallback.SCAN_FAILED_ALREADY_STARTED -> "Ошибка BLE-поиска: сканирование уже запущено (1)"
+                            ScanCallback.SCAN_FAILED_APPLICATION_REGISTRATION_FAILED -> "Ошибка BLE-поиска: Android не зарегистрировал приложение (2)"
+                            ScanCallback.SCAN_FAILED_INTERNAL_ERROR -> "Ошибка BLE-поиска: внутренняя ошибка Android (3)"
+                            ScanCallback.SCAN_FAILED_FEATURE_UNSUPPORTED -> "Ошибка BLE-поиска: режим не поддерживается (4)"
+                            ScanCallback.SCAN_FAILED_OUT_OF_HARDWARE_RESOURCES -> "Ошибка BLE-поиска: нет ресурсов Bluetooth (5)"
+                            6 -> "Ошибка BLE-поиска: слишком частые запросы (6)"
+                            else -> "Ошибка BLE-поиска: $errorCode"
+                        }
+                        scanDiagnostic = "Сканер Android сообщил код $errorCode"
                     }
                 }
             }
@@ -329,6 +341,8 @@ private fun ZetraGlowApp() {
         scanRunning.set(false)
         foundDevice = null
         nearbyDevices.clear()
+        scanResultsCount = 0
+        scanDiagnostic = "Запрашиваем BLE-сканер Android…"
         showManualConnect = false
         scanClaimed.set(false)
         connected = false
@@ -344,14 +358,17 @@ private fun ZetraGlowApp() {
             val settings = ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build()
             scanRunning.set(true)
             scanner.startScan(null, settings, scannerCallback)
+            scanDiagnostic = "BLE-сканер запущен · ждём ответы устройств"
         } catch (_: SecurityException) {
             scanRunning.set(false)
             scanning = false
             connectionStatus = "Нет разрешения Bluetooth"
+            scanDiagnostic = "Android отказал в доступе к BLE-сканеру"
         } catch (_: IllegalStateException) {
             scanRunning.set(false)
             scanning = false
             connectionStatus = "Не удалось запустить BLE-поиск. Нажми «Найти» ещё раз."
+            scanDiagnostic = "Android не смог запустить сканирование"
         }
     }
 
@@ -365,14 +382,17 @@ private fun ZetraGlowApp() {
     fun startScan() {
         if (adapter == null) {
             connectionStatus = "На устройстве нет Bluetooth"
+            scanDiagnostic = "Bluetooth-адаптер не найден"
             return
         }
         if (!hasPermissions()) {
+            scanDiagnostic = "Нет разрешения на поиск Bluetooth-устройств"
             permissionLauncher.launch(requiredPermissions())
             return
         }
         if (!adapter.isEnabled) {
             connectionStatus = "Сначала включи Bluetooth телефона"
+            scanDiagnostic = "Bluetooth телефона выключен"
             return
         }
         beginScan()
@@ -388,6 +408,7 @@ private fun ZetraGlowApp() {
                 try { adapter?.bluetoothLeScanner?.stopScan(scannerCallback) } catch (_: SecurityException) { }
                 scanning = false
                 connectionStatus = "BLEDOM02 не найден. Проверь питание ленты и отключи Lotus Lantern."
+                scanDiagnostic = if (scanResultsCount == 0) "За 18 секунд Android не передал ни одного BLE-результата" else "Получено BLE-ответов: $scanResultsCount · устройств в списке: ${nearbyDevices.size}"
                 showManualConnect = true
             }
         }
@@ -428,8 +449,7 @@ private fun ZetraGlowApp() {
                 Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(26.dp)) {
                     Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Rounded.Lightbulb, contentDescription = null, tint = Mint, modifier = Modifier.size(28.dp))
-                            Spacer(Modifier.width(12.dp))
+                            Spacer(Modifier.width(0.dp))
                             Column(Modifier.weight(1f)) {
                                 Text(if (connected) "BLEDOM02" else "Моя лента", fontWeight = FontWeight.Bold, fontSize = 19.sp)
                                 Text(connectionStatus, color = Muted, fontSize = 12.sp)
@@ -471,7 +491,9 @@ private fun ZetraGlowApp() {
                         }
                     }
                 }
-                Text("Поиск показывает все найденные BLE-устройства. Если имя BLEDOM не передаётся, можно выбрать контроллер вручную по адресу.", color = Color(0xFF718078), fontSize = 11.sp)
+                Text("Диагностика BLE", fontWeight = FontWeight.SemiBold, fontSize = 13.sp, color = Muted)
+                Text("Состояние: $scanDiagnostic", color = Color(0xFF718078), fontSize = 11.sp)
+                Text("Получено ответов: $scanResultsCount · устройств в списке: ${nearbyDevices.size}", color = Color(0xFF718078), fontSize = 11.sp)
                 if (showManualConnect) {
                     Text("BLEDOM02 не совпал автоматически. Закрой Lotus Lantern полностью и проверь список BLE-устройств ниже.", color = Mint, fontSize = 12.sp)
                     if (nearbyDevices.isEmpty()) {
