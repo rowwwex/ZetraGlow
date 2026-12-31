@@ -169,7 +169,7 @@ private class BledomController(
     }
 
     fun sendBrightness(level: Int) {
-        enqueue(byteArrayOf(0x7E, 0x04, 0x01, level.coerceIn(0, 255).toByte(), 0x00, 0xFF.toByte(), 0xFF.toByte(), 0x00, 0xEF.toByte()))
+        enqueue(byteArrayOf(0x7E, 0x04, 0x01, level.coerceIn(0, 100).toByte(), 0xFF.toByte(), 0xFF.toByte(), 0xFF.toByte(), 0x00, 0xEF.toByte()))
     }
 
     fun sendPower(on: Boolean) {
@@ -418,7 +418,7 @@ private fun ZetraGlowApp() {
             delay(120)
             val rgb = android.graphics.Color.HSVToColor(floatArrayOf(selectedHue, saturation, value))
             controller.sendColor(android.graphics.Color.red(rgb), android.graphics.Color.green(rgb), android.graphics.Color.blue(rgb))
-            controller.sendBrightness((brightness * 255).toInt())
+            controller.sendBrightness((brightness * 100).toInt())
         }
     }
     LaunchedEffect(powered, connected) {
